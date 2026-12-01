@@ -26,8 +26,8 @@
     "MAX_ORDER_DOLLARS": "100",
     // Cloudflare Access (see README). Leave empty until Access is set up;
     // trading stays disabled until both are filled in.
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_TEAM_DOMAIN": "autumn-brook-6d16.cloudflareaccess.com",
+    "ACCESS_AUD": "b11032c8be686476fadaa9e68e8294919cd882098d9473cc944acef3969825ef"
   },
   "observability": { "enabled": true }
 }

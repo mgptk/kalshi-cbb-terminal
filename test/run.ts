@@ -9,6 +9,7 @@ import { contractsFor, estimateFee, pkcs1ToPkcs8 } from "../worker/kalshi.ts";
 import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
+import { requireAccess } from "../worker/access.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -221,6 +222,51 @@ test("Kalshi request signing: PKCS#1 key wraps to PKCS#8 and signs RSA-PSS", asy
     sig,
   );
   assert.ok(ok);
+});
+
+test("Cloudflare Access JWT verification", async () => {
+  const team = "autumn-brook-6d16.cloudflareaccess.com";
+  const aud = "b11032c8be686476fadaa9e68e8294919cd882098d9473cc944acef3969825ef";
+  const kp = (await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const jwk = { ...(await crypto.subtle.exportKey("jwk", kp.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
+  const b64u = (b: Uint8Array | string) =>
+    Buffer.from(b).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+  const sign = async (payload: object, kid = "k1") => {
+    const h = b64u(JSON.stringify({ alg: "RS256", kid, typ: "JWT" }));
+    const p = b64u(JSON.stringify(payload));
+    const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", kp.privateKey, new TextEncoder().encode(`${h}.${p}`)));
+    return `${h}.${p}.${b64u(sig)}`;
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: any) => {
+    assert.equal(String(url), `https://${team}/cdn-cgi/access/certs`);
+    return new Response(JSON.stringify({ keys: [jwk] }), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const env: any = { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud };
+    const now = Math.floor(Date.now() / 1000);
+    const good = { aud: [aud], iss: `https://${team}`, exp: now + 3600, iat: now, email: "me@example.com" };
+    const req = (tok: string, viaCookie = false) =>
+      new Request("https://x.workers.dev/api/board", {
+        headers: viaCookie ? { cookie: `foo=1; CF_Authorization=${tok}` } : { "cf-access-jwt-assertion": tok },
+      });
+    assert.equal((await requireAccess(req(await sign(good)), env)).email, "me@example.com");
+    assert.equal((await requireAccess(req(await sign(good), true), env)).email, "me@example.com");
+    const rejects = async (r: Request, status: number) =>
+      assert.rejects(() => requireAccess(r, env), (e: any) => e.status === status);
+    await rejects(new Request("https://x.workers.dev/api/board"), 401); // no token
+    await rejects(req(await sign({ ...good, aud: ["other"] })), 403); // wrong app
+    await rejects(req(await sign({ ...good, exp: now - 10 })), 401); // expired
+    await rejects(req(await sign({ ...good, iss: "https://evil.cloudflareaccess.com" })), 403); // wrong team
+    const tok = await sign(good);
+    await rejects(req(tok.slice(0, -4) + (tok.endsWith("AAAA") ? "BBBB" : "AAAA")), 401); // tampered signature
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 let failed = 0;
