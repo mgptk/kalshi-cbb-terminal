@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { Board, BoardGame, BoardTeam, LiveGame, PortfolioData } from "../../shared/types.ts";
+import { api } from "./api.ts";
+import { usd } from "./format.ts";
+import { GameCard } from "./components/GameCard.tsx";
+import { TradeSheet } from "./components/TradeSheet.tsx";
+import { BoxScoreSheet } from "./components/BoxScoreSheet.tsx";
+import { SettingsSheet } from "./components/SettingsSheet.tsx";
+
+type Filter = "all" | "in" | "pre" | "post";
+
+const BOARD_MS = 5000;
+const LIVE_MS = 8000;
+const PORTFOLIO_MS = 10000;
+
+/** setInterval that pauses while the app is in the background and refires on return. */
+function usePoll(fn: () => void, ms: number, deps: unknown[] = []) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    let t: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      stop();
+      ref.current();
+      t = setInterval(() => ref.current(), ms);
+    };
+    const stop = () => t && clearInterval(t);
+    const onVis = () => (document.visibilityState === "visible" ? start() : stop());
+    start();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, deps);
+}
+
+export function App() {
+  const [board, setBoard] = useState<Board | null>(null);
+  const [boardErr, setBoardErr] = useState<string | null>(null);
+  const [live, setLive] = useState<Record<string, LiveGame>>({});
+  const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
+  const [portfolioErr, setPortfolioErr] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [trade, setTrade] = useState<{ game: BoardGame; team: BoardTeam } | null>(null);
+  const [boxGame, setBoxGame] = useState<string | null>(null);
+  const [settings, setSettings] = useState(false);
+
+  const loadBoard = useCallback(() => {
+    api
+      .board()
+      .then((b) => (setBoard(b), setBoardErr(null)))
+      .catch((e) => setBoardErr(e.message));
+  }, []);
+  usePoll(loadBoard, BOARD_MS);
+
+  // Live box stats (fouls, bonus, run) for games in progress — plus finals once.
+  const liveIds = useMemo(
+    () => (board?.games ?? []).filter((g) => g.espnId && (g.state === "in" || (g.state === "post" && !live[g.espnId!]))).map((g) => g.espnId!),
+    [board],
+  );
+  const liveKey = liveIds.join(",");
+  usePoll(
+    () => {
+      if (!liveIds.length) return;
+      const chunks: string[][] = [];
+      for (let i = 0; i < liveIds.length; i += 40) chunks.push(liveIds.slice(i, i + 40));
+      for (const c of chunks)
+        api
+          .live(c)
+          .then((r) => setLive((prev) => ({ ...prev, ...Object.fromEntries(r.games.map((g) => [g.id, g])) })))
+          .catch(() => {});
+    },
+    LIVE_MS,
+    [liveKey],
+  );
+
+  const tradingEnabled = !!board?.tradingEnabled;
+  const loadPortfolio = useCallback(() => {
+    if (!tradingEnabled) return;
+    api
+      .portfolio()
+      .then((p) => (setPortfolio(p), setPortfolioErr(null)))
+      .catch((e) => setPortfolioErr(e.message));
+  }, [tradingEnabled]);
+  usePoll(loadPortfolio, PORTFOLIO_MS, [tradingEnabled]);
+
+  const counts = useMemo(() => {
+    const c = { all: 0, in: 0, pre: 0, post: 0 };
+    for (const g of board?.games ?? []) {
+      c.all++;
+      c[g.state]++;
+    }
+    return c;
+  }, [board]);
+
+  const games = (board?.games ?? []).filter((g) => filter === "all" || g.state === filter);
+  const ordersByEvent = useMemo(() => {
+    const m: Record<string, PortfolioData["restingOrders"]> = {};
+    for (const o of portfolio?.restingOrders ?? []) {
+      const ev = o.ticker.split("-").slice(0, 2).join("-");
+      (m[ev] ??= []).push(o);
+    }
+    return m;
+  }, [portfolio]);
+
+  const boxBoardGame = boxGame ? board?.games.find((g) => g.eventTicker === boxGame) : null;
+
+  return (
+    <div class="app">
+      <header class="topbar">
+        <div class="topbar-row">
+          <div class="brand">
+            CBB <span>Terminal</span>
+          </div>
+          {board && <span class={`env ${board.kalshiEnv === "prod" ? "prod" : ""}`}>{board.kalshiEnv === "prod" ? "LIVE" : "DEMO"}</span>}
+          <span class="spacer" />
+          <span class="muted" style="font-size:12px">
+            {board ? dateLabel(board.date) : ""}
+          </span>
+          <button class="icon-btn" onClick={() => setSettings(true)} aria-label="Settings">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+              <circle cx="16" cy="7" r="2" />
+              <circle cx="10" cy="17" r="2" />
+            </svg>
+          </button>
+        </div>
+
+        {tradingEnabled && (
+          <div class="portfolio num">
+            <div class="pstat">
+              <div class="label">Portfolio</div>
+              <div class="value">{usd(portfolio?.total)}</div>
+            </div>
+            <div class="pstat">
+              <div class="label">Positions</div>
+              <div class="value">{usd(portfolio?.positionsValue)}</div>
+            </div>
+            <div class="pstat">
+              <div class="label">Cash</div>
+              <div class="value green">{usd(portfolio?.cash)}</div>
+            </div>
+          </div>
+        )}
+        {portfolioErr && <div class="notice red">{portfolioErr}</div>}
+        {board && !tradingEnabled && <div class="notice">Trading off: {board.tradingDisabledReason}. Viewing only.</div>}
+
+        <div class="chips">
+          {(
+            [
+              ["all", "All"],
+              ["in", "Live"],
+              ["pre", "Upcoming"],
+              ["post", "Final"],
+            ] as [Filter, string][]
+          ).map(([k, label]) => (
+            <button class={`chip ${filter === k ? "on" : ""}`} onClick={() => setFilter(k)}>
+              {label}
+              <span class="count num">{counts[k]}</span>
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {boardErr && <div class="notice red" style="margin-top:12px">{boardErr}</div>}
+      {!board && !boardErr && <div class="empty">Loading today’s games…</div>}
+      {board && games.length === 0 && (
+        <div class="empty">{board.games.length ? "No games in this filter." : "No college basketball markets today."}</div>
+      )}
+
+      <div class="list">
+        {games.map((g) => (
+          <GameCard
+            key={g.eventTicker}
+            game={g}
+            live={g.espnId ? live[g.espnId] : undefined}
+            orders={ordersByEvent[g.eventTicker] ?? []}
+            tradingEnabled={tradingEnabled}
+            onBuy={(game, team) => setTrade({ game, team })}
+            onBox={(game) => setBoxGame(game.eventTicker)}
+            onCancel={async (o) => {
+              try {
+                await api.cancel(o.orderId, o.ticker);
+              } catch (e: any) {
+                alert(`Cancel failed: ${e.message}`);
+              }
+              loadPortfolio();
+            }}
+          />
+        ))}
+      </div>
+
+      {board && (
+        <div class="updated">
+          Updated {new Date(board.updated).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}
+          {board.ranks.updated ? "" : " · rankings loading…"}
+        </div>
+      )}
+
+      {trade && board && (
+        <TradeSheet
+          game={trade.game}
+          team={trade.team}
+          maxDollars={board.maxOrderDollars}
+          kalshiEnv={board.kalshiEnv}
+          onClose={() => setTrade(null)}
+          onPlaced={loadPortfolio}
+        />
+      )}
+      {boxBoardGame && <BoxScoreSheet game={boxBoardGame} onClose={() => setBoxGame(null)} />}
+      {settings && board && <SettingsSheet board={board} onClose={() => setSettings(false)} onChanged={loadBoard} />}
+    </div>
+  );
+}
+
+function dateLabel(key: string) {
+  const d = new Date(Date.UTC(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8), 12));
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kalshi-cbb-terminal",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // KV holds rankings, game results, opening/closing prices and the KenPom import.
+  // Wrangler creates the namespace on first deploy. If yours doesn't, run
+  // `npx wrangler kv namespace create KV` and paste the id here.
+  "kv_namespaces": [{ "binding": "KV" }],
+  "triggers": {
+    // every 5 min: opening/closing prices for today's games
+    // 11:00 UTC daily: rankings + yesterday's results
+    "crons": ["*/5 * * * *", "0 11 * * *"]
+  },
+  "vars": {
+    // "demo" or "prod". Controls where orders and the portfolio go.
+    // Market prices always come from production.
+    "KALSHI_ENV": "demo",
+    // Hard cap on a single order, in dollars.
+    "MAX_ORDER_DOLLARS": "100",
+    // Cloudflare Access (see README). Leave empty until Access is set up;
+    // trading stays disabled until both are filled in.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
+  "observability": { "enabled": true }
+}

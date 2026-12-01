@@ -1,0 +1,128 @@
+# CBB Terminal
+
+A phone-first terminal for trading Kalshi men's college basketball game-winner markets. It runs as one Cloudflare Worker, which serves both the API and the app.
+
+**What it shows for each of today's games (US Eastern date):**
+
+- Tip-off time, or a LIVE badge with the clock and half
+- YES ask for each team (tap it to trade), plus opening price, closing price and a price chart
+- KenPom, Barttorvik and ESPN BPI ranks, and a composite rank (simple average of whichever ranks are available, then ranked)
+- Record, best win (beaten opponent with the best composite rank) and worst loss (opponent lost to with the worst composite rank; a loss to a non-D1 team counts as the worst)
+- Live: score, clock, rebounds, fouls (total and this half), FG%, 3PT, bonus / double-bonus indicator, score over the last 4:00 of game time, and a full box score
+- Portfolio: total value, positions value and free cash. Any game with a resting order shows it with a Cancel button.
+
+**Trading:** buy YES with limit orders only, sized in dollars. Contracts are floored to Kalshi's 0.01 granularity. You can choose *Good until cancelled* or *Fill now or cancel*. Each order needs a second tap to confirm and is capped at `MAX_ORDER_DOLLARS`.
+
+## Setup
+
+You need Node 20+, a Cloudflare account and a Kalshi account.
+
+```bash
+npm install
+npx wrangler login
+```
+
+### 1. Kalshi API keys (start with demo)
+
+Create a key at [demo.kalshi.co](https://demo.kalshi.co) → Account & security → API Keys. Demo has the same college basketball markets with play money. Then:
+
+```bash
+npx wrangler secret put KALSHI_KEY_ID
+```
+
+```bash
+npx wrangler secret put KALSHI_PRIVATE_KEY < path/to/your-kalshi-key.pem
+```
+
+Both RSA keys (PKCS#1 or PKCS#8 PEM) and Ed25519 keys work.
+
+### 2. Deploy
+
+```bash
+npm run deploy
+```
+
+Wrangler creates the KV namespace on first deploy. If yours doesn't, run `npx wrangler kv namespace create KV` and add the `id` to `kv_namespaces` in `wrangler.jsonc`.
+
+The app is now at `https://kalshi-cbb-terminal.<your-subdomain>.workers.dev`. It shows market data, but **trading stays disabled until Cloudflare Access is set up.**
+
+### 3. Lock it down with Cloudflare Access (required for trading)
+
+1. Cloudflare dashboard → **Workers & Pages** → `kalshi-cbb-terminal` → **Settings** → **Domains & Routes**. On the `workers.dev` row, turn on **Cloudflare Access**. If you haven't used Zero Trust before, pick a team name; the free plan is fine.
+2. Edit the Access application's policy so only your email can sign in.
+3. Copy the application's **Audience (AUD) tag** and your **team domain** (`<team>.cloudflareaccess.com`) into `wrangler.jsonc`:
+   ```jsonc
+   "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
+   "ACCESS_AUD": "the-long-aud-tag"
+   ```
+4. Run `npm run deploy` again.
+
+The Worker checks the Access token itself on every `/api` call, so trading stays locked even if Access is later turned off by mistake.
+
+If the home-screen icon doesn't show after Access is on, add a second Access application with a *Bypass* policy for the paths `/manifest.webmanifest`, `/icon-*.png` and `/icon.svg`.
+
+### 4. Add to your home screen
+
+Open the URL in Safari → Share → **Add to Home Screen**. It opens full-screen like a native app.
+
+### 5. KenPom
+
+KenPom blocks automated requests, so the app can't fetch it daily the way it does Torvik and BPI. Instead:
+
+1. Open kenpom.com on your phone and select the ratings table from "1" down to the last team.
+2. Copy it, then in the app go to Settings (sliders icon) → **Import KenPom** and paste.
+
+Until you import it, the composite uses Torvik and BPI only.
+
+### 6. Going live
+
+Create a production key at kalshi.com, set it with the two `wrangler secret put` commands above, change `"KALSHI_ENV": "prod"` in `wrangler.jsonc`, and redeploy. The badge in the header switches from DEMO to LIVE.
+
+Market prices always come from production. `KALSHI_ENV` only decides where orders and the portfolio go.
+
+## Plan / costs
+
+The **Workers Paid plan ($5/month) is recommended.** The free plan allows 10 ms of CPU per request, and parsing ESPN's full-day scoreboard (~1 MB) and the season results backfill can go over that. Expect occasional errors on the free plan.
+
+## How the numbers are computed
+
+| Item | Source / rule |
+|---|---|
+| Markets | Kalshi `KXNCAAMBGAME` series, filtered to today's ET date in the ticker |
+| Tip-off, score, clock, stats | ESPN scoreboard + game summary (unofficial API) |
+| Opening price | First trade after the market listed (hourly candles) |
+| Closing price | Last trade at or before ESPN's tip-off time (1-minute candles). Stored once the game starts. |
+| Composite rank | Mean of available KenPom / Torvik / BPI ranks, then ranked 1…N |
+| Best win / worst loss | Season results from ESPN scoreboards (backfilled from Nov 1, updated daily), using composite ranks |
+| Bonus | Opponent team fouls this half: 7+ = BONUS (1-and-1), 10+ = 2X BONUS. Second-half fouls carry into OT. Thresholds are in `worker/espn.ts`. |
+| Run | Points per team over the last 4:00 of game time, from play-by-play |
+| Portfolio | Kalshi `GET /portfolio/balance`: cash = `balance`, positions = `portfolio_value`, total = sum |
+
+Schedules (`wrangler.jsonc`): every 5 minutes, opening/closing prices and any missing results days; daily at 11:00 UTC, rankings, team list and yesterday's results.
+
+## Development
+
+```bash
+npm test
+```
+
+Unit tests run against real captured data in `test/fixtures`.
+
+```bash
+npm run typecheck
+```
+
+```bash
+npm run dev
+```
+
+`npm run dev` builds the app and runs `wrangler dev` on :8787.
+
+For local trading without Access, create `.dev.vars` with `DEV_ALLOW_NO_ACCESS=true` (local only; never set this in production). `test/devserver.ts` runs the same Worker code under Node, which helps where `wrangler dev` can't reach the network.
+
+```
+worker/   API, Kalshi client + request signing, ESPN parsing, ranks, prices, Access check
+web/      Preact app (Vite), PWA manifest, service worker, icons
+shared/   Types shared by both
+test/     Tests, fixtures, Node dev server
+```

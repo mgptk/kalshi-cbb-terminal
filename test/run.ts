@@ -1,0 +1,237 @@
+// Minimal test runner: `npm test`. Uses real ESPN/Kalshi/Torvik/BPI samples in test/fixtures.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { generateKeyPairSync, createPublicKey, verify as nodeVerify, constants } from "node:crypto";
+import { buildTeamIndex, resolveTeam } from "../worker/teams.ts";
+import { parseScoreboard, parseSummary, elapsedSec, scoringRun, halfFouls } from "../worker/espn.ts";
+import { composite, parseBpi, parseKenpomPaste, parseTorvik, resumeFor, finals } from "../worker/ranks.ts";
+import { contractsFor, estimateFee, pkcs1ToPkcs8 } from "../worker/kalshi.ts";
+import { matchEvents } from "../worker/board.ts";
+import { closeFrom, openFrom } from "../worker/prices.ts";
+import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
+
+const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+const tests: [string, () => void | Promise<void>][] = [];
+const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
+
+const teams = fx("teams.json");
+const idx = buildTeamIndex(teams);
+
+test("team names: every Torvik team resolves to a distinct ESPN team", () => {
+  const tv = parseTorvik(fx("torvik.json"), idx);
+  assert.equal(tv.unmatched?.length, 0, `unmatched: ${tv.unmatched}`);
+  assert.equal(Object.keys(tv.ranks).length, 365);
+});
+
+test("team names: tricky spellings", () => {
+  const cases: [string, string][] = [
+    ["UConn", "UConn"],
+    ["Connecticut", "UConn"],
+    ["Ole Miss", "Ole Miss"],
+    ["Miami (FL)", "Miami"],
+    ["Miami OH", "Miami (OH)"],
+    ["N.C. State", "NC State"],
+    ["Saint Mary's", "Saint Mary's"],
+    ["St. John's", "St. John's"],
+    ["Hawai'i", "Hawai'i"],
+    ["Boston University", "Boston University"],
+    ["Boston College", "Boston College"],
+    ["Texas A&M Corpus Chris", "Texas A&M-Corpus Christi"],
+    ["Louisiana Monroe", "UL Monroe"],
+    ["Cal St. Bakersfield", "Cal State Bakersfield"],
+    ["Tennessee Martin", "UT Martin"],
+    ["New Orleans", "LSU New Orleans"],
+    ["Southern University", "Southern"],
+    ["Seattle", "Seattle U"],
+  ];
+  for (const [input, espnLocation] of cases) {
+    const id = resolveTeam(idx, input);
+    const t = teams.find((x: any) => x.location === espnLocation);
+    assert.ok(t, `fixture has no ESPN team "${espnLocation}"`);
+    assert.equal(id, t.id, `${input} -> ${id ? idx.byId.get(id)?.location : null}, expected ${espnLocation}`);
+  }
+});
+
+test("BPI: ranks for all D1 teams", () => {
+  const b = parseBpi(fx("bpi.json"));
+  assert.equal(Object.keys(b.ranks).length, 365);
+  assert.ok(Object.values(b.ranks).includes(1));
+});
+
+test("composite: average of available ranks, then ranked", () => {
+  const c = composite({
+    kp: { updated: "", via: "", ranks: { a: 1, b: 3, c: 2 } },
+    tv: { updated: "", via: "", ranks: { a: 2, b: 1, c: 3 } },
+    bpi: { updated: "", via: "", ranks: { a: 1, b: 2 } }, // c missing from BPI
+  });
+  assert.equal(c.a.avg, 1.3);
+  assert.equal(c.a.comp, 1);
+  assert.equal(c.b.avg, 2);
+  assert.equal(c.b.comp, 2);
+  assert.equal(c.c.avg, 2.5);
+  assert.equal(c.c.comp, 3);
+});
+
+test("best win / worst loss", () => {
+  const ranks = { x: { comp: 5 }, y: { comp: 200 }, z: { comp: 50 }, w: { comp: 120 } };
+  const results: [string, string][] = [
+    ["t", "y"], // beat #200
+    ["t", "x"], // beat #5  <- best win
+    ["z", "t"], // lost to #50
+    ["w", "t"], // lost to #120 <- worst loss
+  ];
+  const r = resumeFor("t", results, ranks, () => true);
+  assert.deepEqual(r.bestWin, { oppId: "x", comp: 5 });
+  assert.deepEqual(r.worstLoss, { oppId: "w", comp: 120 });
+  // A loss to a non-D1 team is the worst possible.
+  const r2 = resumeFor("t", [...results, ["nond1", "t"]], ranks, (id) => id !== "nond1");
+  assert.deepEqual(r2.worstLoss, { oppId: "nond1", comp: null });
+  // Unbeaten: no worst loss.
+  assert.equal(resumeFor("t", [["t", "x"]], ranks, () => true).worstLoss, undefined);
+});
+
+test("KenPom paste parsing", () => {
+  const text = [
+    "Rk\tTeam\tConf\tW-L\tNetRtg",
+    "1\tHouston\tB12\t8-0\t+32.51",
+    "2\tDuke 1\tACC\t7-1\t+30.10", // with seed
+    "3 Connecticut BE 6-1 +29.0",
+    "4\tSaint Mary's\tWCC\t7-0\t+25.3",
+    "5\tTexas A&M Corpus Chris\tSlnd\t3-4\t+1.0",
+    "junk line",
+  ].join("\n");
+  const r = parseKenpomPaste(text, idx);
+  assert.equal(Object.keys(r.ranks).length, 5, `unmatched: ${r.unmatched}`);
+  const id = (loc: string) => teams.find((t: any) => t.location === loc)?.id;
+  assert.equal(r.ranks[id("Houston")], 1);
+  assert.equal(r.ranks[id("Duke")], 2);
+  assert.equal(r.ranks[id("UConn")], 3);
+});
+
+test("ESPN scoreboard parsing", () => {
+  const games = parseScoreboard(fx("scoreboard.json"));
+  assert.ok(games.length > 30);
+  for (const g of games) {
+    assert.equal(g.teams.length, 2);
+    assert.equal(g.teams[0].homeAway, "away");
+    assert.equal(g.teams[1].homeAway, "home");
+  }
+  const live = games.find((g) => g.state === "in");
+  if (live) assert.ok(live.teams[0].stats?.reb !== undefined, "live game has rebounds");
+  assert.ok(Array.isArray(finals(games)));
+});
+
+test("ESPN summary: stats, half fouls, bonus, run", () => {
+  const live = parseSummary(fx("summary.json"), true);
+  assert.equal(live.teams.length, 2);
+  for (const t of live.teams) {
+    assert.ok(typeof t.reb === "number");
+    assert.ok(typeof t.fouls === "number");
+    assert.ok(t.fg && /^\d+-\d+$/.test(t.fg));
+    assert.ok(t.halfFouls >= 0 && t.halfFouls <= (t.fouls ?? 0));
+  }
+  assert.ok(live.run, "run computed");
+  assert.ok(live.box && live.box.labels.includes("PTS") && live.box.teams[0].players.length > 0);
+});
+
+test("game clock + scoring run math", () => {
+  assert.equal(elapsedSec(1, 1200), 0);
+  assert.equal(elapsedSec(2, 1200), 1200);
+  assert.equal(elapsedSec(2, 0), 2400);
+  assert.equal(elapsedSec(3, 300), 2400);
+  assert.equal(elapsedSec(3, 0), 2700);
+  const plays = [
+    { period: 2, clock: 600, type: "JumpShot", teamId: "h", home: 50, away: 50 },
+    { period: 2, clock: 400, type: "JumpShot", teamId: "h", home: 52, away: 50 }, // 240s before "now"
+    { period: 2, clock: 300, type: "JumpShot", teamId: "a", home: 52, away: 55 },
+    { period: 2, clock: 200, type: "LayUpShot", teamId: "a", home: 52, away: 57 },
+    { period: 2, clock: 170, type: "MadeFreeThrow", teamId: "h", home: 53, away: 57 },
+  ];
+  const run = scoringRun(plays, 2, 160, "h", "a")!;
+  assert.deepEqual(run.points, { h: 1, a: 7 });
+  // Fouls: 1st half counts alone; 2nd half carries into OT.
+  const f = [
+    { period: 1, clock: 10, type: "PersonalFoul", teamId: "h", home: 0, away: 0 },
+    { period: 2, clock: 10, type: "Shooting Foul", teamId: "h", home: 0, away: 0 },
+    { period: 3, clock: 10, type: "PersonalFoul", teamId: "h", home: 0, away: 0 },
+    { period: 3, clock: 10, type: "Foul Shot", teamId: "a", home: 0, away: 0 },
+  ];
+  assert.deepEqual(halfFouls(f, 1, ["h", "a"]), { h: 1, a: 0 });
+  assert.deepEqual(halfFouls(f, 3, ["h", "a"]), { h: 2, a: 0 });
+});
+
+test("Kalshi markets match ESPN games", () => {
+  const markets = fx("kalshi_markets.json").markets;
+  const games = parseScoreboard(fx("scoreboard.json"));
+  const events = matchEvents(markets, games, idx);
+  assert.equal(events.length, markets.length / 2);
+  const matched = events.filter((e) => e.game);
+  const unmatched = events.filter((e) => !e.game).map((e) => e.eventTicker);
+  assert.ok(matched.length >= events.length - 2, `unmatched: ${unmatched}`);
+  for (const e of matched) {
+    // ordered [away, home] like ESPN
+    assert.equal(e.teamIds[0], e.game!.teams[0].id, e.eventTicker);
+    assert.equal(e.teamIds[1], e.game!.teams[1].id, e.eventTicker);
+  }
+});
+
+test("open / close prices from candles", () => {
+  const c = (ts: number, close?: string, prev?: string, open?: string) => ({
+    end_period_ts: ts,
+    price: { close_dollars: close, previous_dollars: prev, open_dollars: open },
+  });
+  const candles = [c(100), c(160, "0.55", undefined, "0.52"), c(220, undefined, "0.55"), c(280, "0.61"), c(340, "0.70")];
+  assert.equal(openFrom(candles), 52);
+  assert.equal(closeFrom(candles, 300), 61);
+  assert.equal(closeFrom(candles, 250), 55);
+});
+
+test("order sizing and fee estimate", () => {
+  assert.equal(contractsFor(50, 62), 80.64);
+  assert.equal(contractsFor(10, 33), 30.3);
+  assert.equal(contractsFor(0, 50), 0);
+  assert.equal(estimateFee(100, 50), 1.75);
+  assert.ok(contractsFor(50, 62) * 0.62 <= 50);
+});
+
+test("ET dates and Kalshi date code", () => {
+  assert.equal(kalshiDateCode("20261201"), "26DEC01");
+  assert.equal(addDays("20261130", 1), "20261201");
+  assert.equal(etDateKey(new Date("2026-12-02T04:30:00Z")), "20261201"); // 11:30pm ET
+  assert.equal(etMidnightTs("20261201"), Date.parse("2026-12-01T05:00:00Z") / 1000);
+  assert.equal(etMidnightTs("20260701"), Date.parse("2026-07-01T04:00:00Z") / 1000);
+});
+
+test("Kalshi request signing: PKCS#1 key wraps to PKCS#8 and signs RSA-PSS", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pkcs1 = privateKey.export({ type: "pkcs1", format: "der" });
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs1ToPkcs8(new Uint8Array(pkcs1)),
+    { name: "RSA-PSS", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const msg = new TextEncoder().encode("1703123456789GET/trade-api/v2/portfolio/balance");
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "RSA-PSS", saltLength: 32 }, key, msg));
+  const ok = nodeVerify(
+    "sha256",
+    msg,
+    { key: createPublicKey(publicKey.export({ type: "spki", format: "pem" })), padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 },
+    sig,
+  );
+  assert.ok(ok);
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e: any) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e?.message ?? e}`);
+  }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+process.exit(failed ? 1 : 0);
