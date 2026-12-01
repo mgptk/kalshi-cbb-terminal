@@ -21,7 +21,7 @@
   "vars": {
     // "demo" or "prod". Controls where orders and the portfolio go.
     // Market prices always come from production.
-    "KALSHI_ENV": "demo",
+    "KALSHI_ENV": "prod",
     // Hard cap on a single order, in dollars.
     "MAX_ORDER_DOLLARS": "100",
     // Cloudflare Access (see README). Leave empty until Access is set up;
