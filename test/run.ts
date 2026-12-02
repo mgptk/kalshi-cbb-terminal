@@ -10,6 +10,7 @@ import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
+import { FrozenOrder, sortGames } from "../shared/order.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -267,6 +268,31 @@ test("Cloudflare Access JWT verification", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("game order: tip time, then favorite price; live games stay put", () => {
+  const team = (ask: number | null, close: number | null = null) =>
+    ({ market: { ticker: "", yesAsk: ask, yesBid: null, last: null, status: "active", result: "" }, close }) as any;
+  const game = (id: string, tip: string, a: number, h: number, state = "pre", closes: (number | null)[] = [null, null]) =>
+    ({ eventTicker: id, tip, state, teams: [team(a, closes[0]), team(h, closes[1])] }) as any;
+  const ids = (gs: any[]) => gs.map((g) => g.eventTicker).join(",");
+
+  const seven = "2026-12-02T00:00:00Z";
+  const eight = "2026-12-02T01:00:00Z";
+  // Same tip: 99¢ favorite before 56¢ favorite; earlier tip first regardless of price.
+  assert.equal(
+    ids(sortGames([game("B", seven, 44, 56), game("C", eight, 1, 99), game("A", seven, 99, 1)])),
+    "A,B,C",
+  );
+  // Started games sort by closing price, not the live price.
+  assert.equal(ids(sortGames([game("A", seven, 50, 50, "in", [90, 10]), game("B", seven, 70, 30)])), "A,B");
+
+  // FrozenOrder: once live, a game's position doesn't change as prices swing.
+  const fo = new FrozenOrder();
+  assert.equal(ids(fo.sort([game("A", seven, 80, 20), game("B", seven, 60, 40)])), "A,B");
+  // Both tip; A's favorite collapses to 30/70... still keyed on 80 -> still first.
+  assert.equal(ids(fo.sort([game("A", seven, 5, 95, "in"), game("B", seven, 99, 1, "in")])), "A,B");
+  assert.equal(ids(fo.sort([game("A", seven, 50, 50, "post"), game("B", seven, 99, 1, "post")])), "A,B");
 });
 
 let failed = 0;

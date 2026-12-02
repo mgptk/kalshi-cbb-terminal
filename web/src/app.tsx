@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Board, BoardGame, BoardTeam, LiveGame, PortfolioData } from "../../shared/types.ts";
 import { api } from "./api.ts";
+import { FrozenOrder } from "../../shared/order.ts";
 import { usd } from "./format.ts";
 import { GameCard } from "./components/GameCard.tsx";
 import { TradeSheet } from "./components/TradeSheet.tsx";
@@ -94,7 +95,10 @@ export function App() {
     return c;
   }, [board]);
 
-  const games = (board?.games ?? []).filter((g) => filter === "all" || g.state === filter);
+  // Tip time, then favorite price; live games keep their spot for the session.
+  const orderRef = useRef(new FrozenOrder());
+  const ordered = useMemo(() => orderRef.current.sort(board?.games ?? []), [board]);
+  const games = ordered.filter((g) => filter === "all" || g.state === filter);
   const ordersByEvent = useMemo(() => {
     const m: Record<string, PortfolioData["restingOrders"]> = {};
     for (const o of portfolio?.restingOrders ?? []) {

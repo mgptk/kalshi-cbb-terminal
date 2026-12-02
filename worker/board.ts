@@ -6,6 +6,7 @@ import { resolveTeam, type TeamIndex } from "./teams.ts";
 import { type Env, etDateKey, num, toCents } from "./util.ts";
 import type { Board, BoardGame, BoardTeam } from "../shared/types.ts";
 import { tradingStatus } from "./access.ts";
+import { sortGames } from "../shared/order.ts";
 
 export interface MatchedEvent {
   eventTicker: string;
@@ -153,16 +154,14 @@ export async function buildBoard(env: Env): Promise<Board> {
     };
   });
 
-  const order = { in: 0, pre: 1, post: 2 } as const;
-  boardGames.sort(
-    (a, b) => order[a.state] - order[b.state] || (a.tip ?? "").localeCompare(b.tip ?? "") || b.volume - a.volume,
-  );
+  // Tip time, then favorite price (closing price once tipped). The app keeps live games fixed in place.
+  const sorted = sortGames(boardGames);
 
   const ts = tradingStatus(env);
   return {
     date: dateKey,
     updated: new Date().toISOString(),
-    games: boardGames,
+    games: sorted,
     ranks: { updated: ranks?.updated ?? null, sources: (ranks?.sources ?? {}) as Board["ranks"]["sources"] },
     kalshiEnv: env.KALSHI_ENV === "prod" ? "prod" : "demo",
     tradingEnabled: ts.enabled,
