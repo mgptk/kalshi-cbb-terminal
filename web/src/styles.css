@@ -658,9 +658,46 @@ textarea {
   font-weight: 700;
   height: 48px;
 }
+.stepper.amount {
+  grid-template-columns: 64px 1fr 64px;
+}
+.stepper.amount button.side {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.stepper.amount button.max {
+  color: var(--green);
+}
+.stepper.amount button:disabled {
+  color: var(--faint);
+}
+.amount-mid {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 48px;
+  font-size: 22px;
+  font-weight: 700;
+  cursor: text;
+  min-width: 0;
+}
+.amount-mid .placeholder {
+  color: var(--faint);
+}
+.amount-mid input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+.amount-mid input {
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+  padding: 0;
+}
 .quick {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   margin-top: 6px;
 }
@@ -672,12 +709,6 @@ textarea {
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);
-}
-.quick button.max {
-  color: var(--green);
-}
-.quick button:disabled {
-  color: var(--faint);
 }
 .seg {
   display: grid;

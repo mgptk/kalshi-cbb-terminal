@@ -132,29 +132,35 @@ export function TradeSheet(props: {
               <span>Amount</span>
               <span>{props.maxDollars > 0 ? `max ${usd(props.maxDollars)}` : ""}</span>
             </div>
-            <div class="stepper" style="grid-template-columns:48px 1fr 48px">
-              <span style="text-align:center;font-size:20px;color:var(--muted)">$</span>
-              <input
-                class="num"
-                inputMode="decimal"
-                placeholder="0"
-                value={amount}
-                onInput={(e) => setAmount((e.target as HTMLInputElement).value.replace(/[^0-9.]/g, ""))}
-                aria-label="Amount in dollars"
-              />
-              <span />
-            </div>
-            <div class="quick">
-              {QUICK.map((q) => (
-                <button onClick={() => setAmount(fmtAmount((Number(amount) || 0) + q))}>+${q}</button>
-              ))}
+            <div class="stepper amount">
+              <button class="side" disabled={!amount} onClick={() => setAmount("")}>
+                Clear
+              </button>
+              {/* "$" sits right against the number; the input grows with what's typed. */}
+              <label class="amount-mid num">
+                <span class={amount ? "" : "placeholder"}>$</span>
+                <input
+                  class="num"
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={amount}
+                  style={{ width: `calc(${Math.max(1, amount.length)}ch + 2px)` }}
+                  onInput={(e) => setAmount((e.target as HTMLInputElement).value.replace(/[^0-9.]/g, ""))}
+                  aria-label="Amount in dollars"
+                />
+              </label>
               <button
-                class="max"
+                class="side max"
                 disabled={props.cash === null || !priceOk}
                 onClick={() => setAmount(fmtAmount(maxOrderDollars(props.cash ?? 0, props.maxDollars, p)))}
               >
                 MAX
               </button>
+            </div>
+            <div class="quick">
+              {QUICK.map((q) => (
+                <button onClick={() => setAmount(fmtAmount((Number(amount) || 0) + q))}>+${q}</button>
+              ))}
             </div>
           </div>
 
