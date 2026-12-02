@@ -11,6 +11,7 @@
   --red: #f0616d;
   --red-bg: rgba(240, 97, 109, 0.13);
   --amber: #f2b84b;
+  --star: #ffc93c;
   --blue: #5aa9ff;
   --radius: 14px;
   --safe-top: env(safe-area-inset-top, 0px);
@@ -330,6 +331,35 @@ textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.star {
+  width: 32px;
+  height: 32px;
+  margin: -6px -8px -6px 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.star svg {
+  fill: none;
+  stroke: currentColor;
+}
+.star.on {
+  color: var(--star);
+}
+.star.on svg {
+  fill: var(--star);
+}
+
+.position-line {
+  margin: 0 12px 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--green-bg);
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .order-pill {

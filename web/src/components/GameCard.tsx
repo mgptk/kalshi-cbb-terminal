@@ -4,11 +4,15 @@ import { cents, compactNum, pct, rank, tipTime } from "../format.ts";
 import { PriceChart } from "./Chart.tsx";
 
 type Order = PortfolioData["restingOrders"][number];
+type Position = PortfolioData["positions"][number];
 
 export function GameCard(props: {
   game: BoardGame;
   live?: LiveGame;
   orders: Order[];
+  positions: Position[];
+  watched: boolean;
+  onToggleWatch: (game: BoardGame) => void;
   tradingEnabled: boolean;
   onBuy: (game: BoardGame, team: BoardTeam) => void;
   onBox: (game: BoardGame) => void;
@@ -31,6 +35,16 @@ export function GameCard(props: {
         )}
         <span class="spacer" />
         <span class="num">{compactNum(game.volume)} vol</span>
+        <button
+          class={`star ${props.watched ? "on" : ""}`}
+          aria-label={props.watched ? "Remove from watchlist" : "Add to watchlist"}
+          aria-pressed={props.watched}
+          onClick={() => props.onToggleWatch(game)}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 20l1-6.1L3.2 9.6l6.1-.9z" />
+          </svg>
+        </button>
       </div>
 
       {game.teams.map((t, i) => (
@@ -41,6 +55,10 @@ export function GameCard(props: {
           tradingEnabled={props.tradingEnabled}
           onBuy={() => props.onBuy(game, t)}
         />
+      ))}
+
+      {props.positions.map((p) => (
+        <PositionLine position={p} game={game} />
       ))}
 
       {props.orders.map((o) => (
@@ -207,6 +225,21 @@ function TeamRow(props: { team: BoardTeam; other: BoardTeam; game: BoardGame; tr
         )}
       </div>
     </>
+  );
+}
+
+const fmtContracts = (n: number) => String(Math.round(Math.abs(n) * 100) / 100);
+
+/** "{contracts} for {team} @ {avg}¢" */
+function PositionLine(props: { position: Position; game: BoardGame }) {
+  const p = props.position;
+  const team = props.game.teams.find((t) => t.market?.ticker === p.ticker);
+  const name = team?.name ?? p.ticker.split("-").pop();
+  const avg = p.avgPriceCents === null ? "" : ` @ ${cents(p.avgPriceCents)}`;
+  return (
+    <div class="position-line num">
+      {p.contracts > 0 ? `${fmtContracts(p.contracts)} for ${name}${avg}` : `${fmtContracts(p.contracts)} NO on ${name}${avg}`}
+    </div>
   );
 }
 

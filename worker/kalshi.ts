@@ -238,6 +238,7 @@ export interface Portfolio {
 export interface Position {
   ticker: string;
   contracts: number; // signed: positive = YES, negative = NO
+  avgPriceCents: number | null; // cost basis per contract (excludes fees)
 }
 
 export interface RestingOrder {
@@ -268,7 +269,12 @@ export function getPortfolio(env: Env): Promise<Portfolio> {
       total: Math.round((cash + positionsValue) * 100) / 100,
       positions: (positions.market_positions ?? [])
         .filter((p) => String(p.ticker).startsWith(SERIES))
-        .map((p) => ({ ticker: String(p.ticker), contracts: Number(p.position_fp ?? p.position ?? 0) }))
+        .map((p) => {
+          const contracts = Number(p.position_fp ?? p.position ?? 0);
+          const exposure = Number(p.market_exposure_dollars ?? NaN);
+          const avg = contracts !== 0 && Number.isFinite(exposure) ? (exposure / Math.abs(contracts)) * 100 : null;
+          return { ticker: String(p.ticker), contracts, avgPriceCents: avg === null ? null : Math.round(avg * 10) / 10 };
+        })
         .filter((p) => p.contracts !== 0),
       restingOrders: (orders.orders ?? [])
         .filter((o) => String(o.ticker).startsWith(SERIES))

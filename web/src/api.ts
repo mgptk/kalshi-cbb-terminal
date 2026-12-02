@@ -37,6 +37,12 @@ export const api = {
     ),
   cancel: (orderId: string, ticker: string) =>
     call(`/api/order/${encodeURIComponent(orderId)}?ticker=${encodeURIComponent(ticker)}`, { method: "DELETE" }),
+  watch: (eventTicker: string, on: boolean) =>
+    call<{ watchlist: string[] }>("/api/watchlist", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ eventTicker, on }),
+    }),
   importKenpom: (text: string) =>
     call<{ ok: boolean; matched: number; unmatched: string[] }>("/api/kenpom", { method: "POST", body: text }),
   refresh: () => call<{ sources: Record<string, any>; resultDatesRemaining: number }>("/api/refresh", { method: "POST" }),

@@ -7,6 +7,7 @@ import { type Env, etDateKey, num, toCents } from "./util.ts";
 import type { Board, BoardGame, BoardTeam } from "../shared/types.ts";
 import { tradingStatus } from "./access.ts";
 import { finalsLast, sortGames } from "../shared/order.ts";
+import { getWatchlist } from "./watchlist.ts";
 
 export interface MatchedEvent {
   eventTicker: string;
@@ -83,11 +84,12 @@ export async function todaysEvents(env: Env, dateKey = etDateKey()) {
 
 export async function buildBoard(env: Env): Promise<Board> {
   const dateKey = etDateKey();
-  const [{ events, games, idx }, ranks, results, px] = await Promise.all([
+  const [{ events, games, idx }, ranks, results, px, watchlist] = await Promise.all([
     todaysEvents(env, dateKey),
     getRanks(env),
     getResults(env),
     getPx(env, dateKey),
+    getWatchlist(env).catch(() => [] as string[]),
   ]);
 
   const rankTeams = ranks?.teams ?? {};
@@ -167,5 +169,6 @@ export async function buildBoard(env: Env): Promise<Board> {
     tradingEnabled: ts.enabled,
     tradingDisabledReason: ts.reason,
     maxOrderDollars: Number(env.MAX_ORDER_DOLLARS || 0),
+    watchlist,
   };
 }

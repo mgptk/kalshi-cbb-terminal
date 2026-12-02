@@ -5,6 +5,7 @@ import { cancelOrder, getPortfolio, placeOrder } from "./kalshi.ts";
 import { chart, updatePx } from "./prices.ts";
 import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
+import { setWatched } from "./watchlist.ts";
 
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
@@ -69,6 +70,14 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const res = await cancelOrder(env, m[1], url.searchParams.get("ticker") ?? "");
     clearCached("kalshi:portfolio:");
     return json(res);
+  }
+
+  if (method === "POST" && path === "/api/watchlist") {
+    await requireAccess(req, env);
+    const body = (await req.json()) as { eventTicker?: string; on?: boolean };
+    const t = String(body.eventTicker ?? "");
+    if (!/^KXNCAAMBGAME-[A-Z0-9]+$/.test(t)) throw new HttpError(400, "Not a game");
+    return json({ watchlist: await setWatched(env, t, !!body.on) });
   }
 
   if (method === "POST" && path === "/api/kenpom") {

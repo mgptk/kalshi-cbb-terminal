@@ -9,7 +9,7 @@ import { BoxScoreSheet } from "./components/BoxScoreSheet.tsx";
 import { SettingsSheet } from "./components/SettingsSheet.tsx";
 
 /** null = no chip selected = all games. */
-type Filter = "in" | "pre" | "active" | null;
+type Filter = "in" | "pre" | "watch" | "active" | null;
 
 const eventOf = (ticker: string) => ticker.split("-").slice(0, 2).join("-");
 
@@ -89,6 +89,23 @@ export function App() {
   }, [tradingEnabled]);
   usePoll(loadPortfolio, PORTFOLIO_MS, [tradingEnabled]);
 
+  // Watchlist: server copy plus recent local taps (KV reads can lag a write by up to a minute).
+  const [watchOverrides, setWatchOverrides] = useState<Record<string, { on: boolean; until: number }>>({});
+  const watched = useMemo(() => {
+    const s = new Set(board?.watchlist ?? []);
+    const now = Date.now();
+    for (const [t, o] of Object.entries(watchOverrides)) if (o.until > now) o.on ? s.add(t) : s.delete(t);
+    return s;
+  }, [board, watchOverrides]);
+  const toggleWatch = (g: BoardGame) => {
+    const on = !watched.has(g.eventTicker);
+    setWatchOverrides((prev) => ({ ...prev, [g.eventTicker]: { on, until: Date.now() + 90_000 } }));
+    api.watch(g.eventTicker, on).catch((e) => {
+      setWatchOverrides((prev) => ({ ...prev, [g.eventTicker]: { on: !on, until: Date.now() + 90_000 } }));
+      alert(`Watchlist update failed: ${e.message}`);
+    });
+  };
+
   // Games with a position or a resting order.
   const activeEvents = useMemo(() => {
     const s = new Set<string>();
@@ -98,21 +115,33 @@ export function App() {
   }, [portfolio]);
 
   const counts = useMemo(() => {
-    const c = { in: 0, pre: 0, active: 0 };
+    const c = { in: 0, pre: 0, watch: 0, active: 0 };
     for (const g of board?.games ?? []) {
       if (g.state === "in") c.in++;
       if (g.state === "pre") c.pre++;
       if (activeEvents.has(g.eventTicker)) c.active++;
+      if (watched.has(g.eventTicker)) c.watch++;
     }
     return c;
-  }, [board, activeEvents]);
+  }, [board, activeEvents, watched]);
 
   // Tip time, then favorite price; live games keep their spot for the session.
   const orderRef = useRef(new FrozenOrder());
   const ordered = useMemo(() => orderRef.current.sort(board?.games ?? []), [board]);
   const games = ordered.filter((g) =>
-    filter === null ? true : filter === "active" ? activeEvents.has(g.eventTicker) : g.state === filter,
+    filter === null
+      ? true
+      : filter === "active"
+        ? activeEvents.has(g.eventTicker)
+        : filter === "watch"
+          ? watched.has(g.eventTicker)
+          : g.state === filter,
   );
+  const positionsByEvent = useMemo(() => {
+    const m: Record<string, PortfolioData["positions"]> = {};
+    for (const p of portfolio?.positions ?? []) (m[eventOf(p.ticker)] ??= []).push(p);
+    return m;
+  }, [portfolio]);
   const ordersByEvent = useMemo(() => {
     const m: Record<string, PortfolioData["restingOrders"]> = {};
     for (const o of portfolio?.restingOrders ?? []) (m[eventOf(o.ticker)] ??= []).push(o);
@@ -166,8 +195,9 @@ export function App() {
             [
               ["in", "Live"],
               ["pre", "Upcoming"],
+              ["watch", "Watchlist"],
               ["active", "Active"],
-            ] as ["in" | "pre" | "active", string][]
+            ] as ["in" | "pre" | "watch" | "active", string][]
           ).map(([k, label]) => (
             // Tapping the selected chip clears the filter (back to all games).
             <button
@@ -188,7 +218,9 @@ export function App() {
         <div class="empty">
           {!board.games.length
             ? "No college basketball markets today."
-            : filter === "active"
+            : filter === "watch"
+              ? "Tap the ☆ on a game to add it to your watchlist."
+              : filter === "active"
               ? tradingEnabled
                 ? "No open positions or orders in today’s games."
                 : "Trading is off, so there are no positions to show."
@@ -203,6 +235,9 @@ export function App() {
             game={g}
             live={g.espnId ? live[g.espnId] : undefined}
             orders={ordersByEvent[g.eventTicker] ?? []}
+            positions={positionsByEvent[g.eventTicker] ?? []}
+            watched={watched.has(g.eventTicker)}
+            onToggleWatch={toggleWatch}
             tradingEnabled={tradingEnabled}
             onBuy={(game, team) => setTrade({ game, team })}
             onBox={(game) => setBoxGame(game.eventTicker)}

@@ -48,6 +48,8 @@ export interface Board {
   tradingEnabled: boolean;
   tradingDisabledReason?: string;
   maxOrderDollars: number;
+  /** Event tickers on the watchlist. */
+  watchlist: string[];
 }
 
 export interface LiveTeam {
@@ -100,5 +102,5 @@ export interface PortfolioData {
     createdTime: string;
   }[];
   /** Non-zero holdings in today's-series markets; contracts are signed (+YES / -NO). */
-  positions: { ticker: string; contracts: number }[];
+  positions: { ticker: string; contracts: number; avgPriceCents: number | null }[];
 }
