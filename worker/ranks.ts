@@ -74,15 +74,29 @@ export function parseBpi(d: any): SourceRanks {
     const v = cat?.values?.[rankAt];
     if (t.team?.id && typeof v === "number") ranks[String(t.team.id)] = v;
   }
-  return { updated: d.lastUpdated ?? new Date().toISOString(), via: "ESPN BPI", ranks };
+  // Use fetch time (not ESPN's lastUpdated) so staleness checks reflect when we last loaded it.
+  return { updated: new Date().toISOString(), via: "ESPN BPI", ranks };
 }
 
+// ESPN serves the same BPI feed from two hosts. site.api.espn.com is the one the
+// scoreboard already uses successfully, so try it first.
+const BPI_HOSTS = ["site.api.espn.com", "site.web.api.espn.com"];
+const BPI_PATH = "/apis/fitt/v3/sports/basketball/mens-college-basketball/powerindex?region=us&lang=en&limit=500";
+
 export async function fetchBpi(): Promise<SourceRanks> {
-  return parseBpi(
-    await fetchJson(
-      "https://site.web.api.espn.com/apis/fitt/v3/sports/basketball/mens-college-basketball/powerindex?region=us&lang=en&limit=500",
-    ),
-  );
+  const errors: string[] = [];
+  for (const host of BPI_HOSTS) {
+    try {
+      // ~2 MB response: allow more time than the default.
+      const parsed = parseBpi(await fetchJson(`https://${host}${BPI_PATH}`, undefined, 25000));
+      const n = Object.keys(parsed.ranks).length;
+      if (n > 300) return parsed;
+      errors.push(`${host}: only ${n} teams`);
+    } catch (e: any) {
+      errors.push(`${host}: ${e?.message ?? e}`);
+    }
+  }
+  throw new Error(errors.join(" | "));
 }
 
 /** Parse the KenPom ratings table from its HTML (if it was reachable). */
@@ -167,17 +181,23 @@ export function composite(sources: Partial<Record<SourceKey, SourceRanks>>): Rec
 }
 
 /** Refresh all rank sources and rebuild the composite. Failed sources keep their last good data. */
-export async function refreshRanks(env: Env): Promise<RanksDoc> {
+export async function refreshRanks(env: Env, opts: { kenpom?: boolean } = {}): Promise<RanksDoc> {
   const idx = await getTeamIndex(env);
   const prev = await env.KV.get<Record<SourceKey, SourceRanks>>("ranksrc:v1", "json");
   const src: Partial<Record<SourceKey, SourceRanks>> = { ...(prev ?? {}) };
   const errors: Partial<Record<SourceKey, string>> = {};
 
-  const [tv, bpi, kp] = await Promise.allSettled([fetchTorvik(idx), fetchBpi(), tryFetchKenpom(idx)]);
+  const [tv, bpi, kp] = await Promise.allSettled([
+    fetchTorvik(idx),
+    fetchBpi(),
+    opts.kenpom === false ? Promise.resolve(null) : tryFetchKenpom(idx),
+  ]);
   if (tv.status === "fulfilled" && Object.keys(tv.value.ranks).length > 300) src.tv = tv.value;
   else errors.tv = tv.status === "rejected" ? String(tv.reason?.message ?? tv.reason) : "too few teams";
   if (bpi.status === "fulfilled" && Object.keys(bpi.value.ranks).length > 300) src.bpi = bpi.value;
   else errors.bpi = bpi.status === "rejected" ? String(bpi.reason?.message ?? bpi.reason) : "too few teams";
+  if (errors.tv) console.error("Torvik refresh failed:", errors.tv);
+  if (errors.bpi) console.error("BPI refresh failed:", errors.bpi);
   if (kp.status === "fulfilled" && kp.value) src.kp = kp.value;
   else errors.kp = "kenpom.com blocked automated access; paste the table in Settings";
 
@@ -210,6 +230,27 @@ export async function importKenpom(env: Env, text: string) {
   await env.KV.put("ranksrc:v1", JSON.stringify(src));
   await saveComposite(env, src);
   return { ok: true, matched: n, unmatched: kp.unmatched?.slice(0, 20) ?? [] };
+}
+
+/**
+ * Retry rankings when a source is missing or more than a day old, at most once
+ * every 15 minutes, instead of waiting for the next daily refresh.
+ */
+export async function retryMissingRanks(env: Env): Promise<boolean> {
+  const doc = await env.KV.get<RanksDoc>("ranks:v1", "json");
+  const dayAgo = Date.now() - 26 * 3600_000;
+  const needs =
+    !doc ||
+    (["tv", "bpi"] as SourceKey[]).some((k) => {
+      const s = doc.sources[k];
+      return !s || !s.count || !s.updated || Date.parse(s.updated) < dayAgo;
+    });
+  if (!needs) return false;
+  const last = Number((await env.KV.get("ranks:lastRetry")) ?? 0);
+  if (Date.now() - last < 15 * 60_000) return false;
+  await env.KV.put("ranks:lastRetry", String(Date.now()));
+  await refreshRanks(env, { kenpom: false });
+  return true;
 }
 
 export async function getRanks(env: Env): Promise<RanksDoc | null> {

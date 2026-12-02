@@ -3,7 +3,7 @@ import { buildBoard, pxTargets, todaysEvents } from "./board.ts";
 import { summary } from "./espn.ts";
 import { cancelOrder, getPortfolio, placeOrder } from "./kalshi.ts";
 import { chart, updatePx } from "./prices.ts";
-import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks } from "./ranks.ts";
+import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
 
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -116,12 +116,23 @@ async function initialLoad(env: Env) {
 }
 
 async function every5min(env: Env) {
+  // Each step runs on its own so one failure (e.g. a Kalshi rate limit) doesn't skip the rest.
+  const step = async (name: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      console.error(`5-min job: ${name} failed`, e);
+    }
+  };
   const dateKey = etDateKey();
-  const { events } = await todaysEvents(env, dateKey);
-  await updatePx(env, dateKey, [...pxTargets(events).values()]);
+  await step("prices", async () => {
+    const { events } = await todaysEvents(env, dateKey);
+    await updatePx(env, dateKey, [...pxTargets(events).values()]);
+  });
   // Keep filling in season results until the backfill is complete.
-  await backfillResults(env, 4);
-  if (!(await env.KV.get("ranks:v1"))) await refreshRanks(env);
+  await step("results", () => backfillResults(env, 4));
+  // Retry Torvik/BPI if either is missing or stale.
+  await step("ranks", () => retryMissingRanks(env));
 }
 
 async function daily(env: Env) {
