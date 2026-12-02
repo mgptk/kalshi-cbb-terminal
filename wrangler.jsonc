@@ -23,7 +23,7 @@
     // Market prices always come from production.
     "KALSHI_ENV": "prod",
     // Hard cap on a single order, in dollars.
-    "MAX_ORDER_DOLLARS": "100",
+    "MAX_ORDER_DOLLARS": "1000",
     // Cloudflare Access (see README). Leave empty until Access is set up;
     // trading stays disabled until both are filled in.
     "ACCESS_TEAM_DOMAIN": "autumn-brook-6d16.cloudflareaccess.com",

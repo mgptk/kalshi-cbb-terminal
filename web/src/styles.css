@@ -660,7 +660,7 @@ textarea {
 }
 .quick {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   margin-top: 6px;
 }
@@ -672,6 +672,12 @@ textarea {
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);
+}
+.quick button.max {
+  color: var(--green);
+}
+.quick button:disabled {
+  color: var(--faint);
 }
 .seg {
   display: grid;

@@ -265,6 +265,7 @@ export function App() {
           game={trade.game}
           team={trade.team}
           maxDollars={board.maxOrderDollars}
+          cash={portfolio?.cash ?? null}
           kalshiEnv={board.kalshiEnv}
           onClose={() => setTrade(null)}
           onPlaced={loadPortfolio}

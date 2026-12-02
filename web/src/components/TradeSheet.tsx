@@ -4,22 +4,20 @@ import { api } from "../api.ts";
 import { cents, usd } from "../format.ts";
 import { CloseIcon, Sheet } from "./Sheet.tsx";
 
-// Mirrors worker/kalshi.ts so the preview matches what gets sent.
-export function contractsFor(dollars: number, priceCents: number): number {
-  if (!(priceCents > 0) || !(dollars > 0)) return 0;
-  return Math.floor(((dollars * 100) / priceCents) * 100 + 1e-9) / 100;
-}
-export function estimateFee(contracts: number, priceCents: number): number {
-  const p = priceCents / 100;
-  return Math.ceil(0.07 * contracts * p * (1 - p) * 100 - 1e-9) / 100;
-}
+import { contractsFor, estimateFee, maxOrderDollars } from "../../../shared/orderMath.ts";
 
-const QUICK = [10, 25, 50, 100];
+// Each tap adds to the amount.
+const QUICK = [10, 25, 100, 500];
+
+/** Dollar amount as an input string without trailing zeros ("635", "12.5"). */
+const fmtAmount = (n: number) => String(Math.round(n * 100) / 100);
 
 export function TradeSheet(props: {
   game: BoardGame;
   team: BoardTeam;
   maxDollars: number;
+  /** Available cash, or null if the portfolio hasn't loaded. */
+  cash: number | null;
   kalshiEnv: string;
   onClose: () => void;
   onPlaced: () => void;
@@ -28,7 +26,7 @@ export function TradeSheet(props: {
   const ask = team.market?.yesAsk ?? 50;
   const [price, setPrice] = useState(String(Math.min(99, Math.max(1, Math.round(ask)))));
   const [amount, setAmount] = useState("");
-  const [tif, setTif] = useState<"gtc" | "ioc">("gtc");
+  const [tif, setTif] = useState<"gtc" | "ioc">("ioc");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,9 +145,16 @@ export function TradeSheet(props: {
               <span />
             </div>
             <div class="quick">
-              {QUICK.filter((q) => !props.maxDollars || q <= props.maxDollars).map((q) => (
-                <button onClick={() => setAmount(String(q))}>${q}</button>
+              {QUICK.map((q) => (
+                <button onClick={() => setAmount(fmtAmount((Number(amount) || 0) + q))}>+${q}</button>
               ))}
+              <button
+                class="max"
+                disabled={props.cash === null || !priceOk}
+                onClick={() => setAmount(fmtAmount(maxOrderDollars(props.cash ?? 0, props.maxDollars, p)))}
+              >
+                MAX
+              </button>
             </div>
           </div>
 

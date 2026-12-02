@@ -11,6 +11,7 @@ import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
 import { FrozenOrder, sortGames } from "../shared/order.ts";
+import { maxOrderDollars } from "../shared/orderMath.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -298,6 +299,21 @@ test("game order: tip time, then favorite price; live games stay put", () => {
     ids(new FrozenOrder().sort([game("F", seven, 99, 1, "post"), game("L", eight, 60, 40, "in"), game("U", eight, 80, 20)])),
     "U,L,F",
   );
+});
+
+test("MAX amount: lesser of cash (minus fee room) and order cap", () => {
+  // Cap binds.
+  assert.equal(maxOrderDollars(5000, 1000, 60), 1000);
+  // Cash binds: amount + estimated fee must fit in cash.
+  for (const [cash, price] of [[250, 60], [37.42, 12], [1000, 99], [10, 50], [0.5, 30]] as [number, number][]) {
+    const d = maxOrderDollars(cash, 1000, price);
+    assert.ok(d > 0 && d <= cash, `${cash}@${price} -> ${d}`);
+    assert.ok(d + estimateFee(contractsFor(d, price), price) <= cash + 1e-9, `fee overflow ${cash}@${price}`);
+    // ...and it's the largest such amount to the cent.
+    const up = Math.round((d + 0.01) * 100) / 100;
+    assert.ok(up + estimateFee(contractsFor(up, price), price) > cash, `not maximal ${cash}@${price} -> ${d}`);
+  }
+  assert.equal(maxOrderDollars(0, 1000, 50), 0);
 });
 
 let failed = 0;

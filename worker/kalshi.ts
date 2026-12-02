@@ -1,3 +1,4 @@
+import { contractsFor } from "../shared/orderMath.ts";
 import { cached, type Env, etMidnightTs, fetchJson, HttpError, kalshiDateCode } from "./util.ts";
 
 export const SERIES = "KXNCAAMBGAME";
@@ -302,17 +303,7 @@ export interface OrderRequest {
   tif: "gtc" | "ioc";
 }
 
-/** Contracts we can buy for `dollars` at `priceCents`, floored to Kalshi's 0.01 granularity. */
-export function contractsFor(dollars: number, priceCents: number): number {
-  if (!(priceCents > 0) || !(dollars > 0)) return 0;
-  return Math.floor(((dollars * 100) / priceCents) * 100 + 1e-9) / 100;
-}
-
-/** Kalshi's general trading fee: 0.07 * C * P * (1-P), rounded up to the cent. An estimate. */
-export function estimateFee(contracts: number, priceCents: number): number {
-  const p = priceCents / 100;
-  return Math.ceil(0.07 * contracts * p * (1 - p) * 100 - 1e-9) / 100;
-}
+export { contractsFor, estimateFee } from "../shared/orderMath.ts";
 
 export async function placeOrder(env: Env, req: OrderRequest) {
   const cap = Number(env.MAX_ORDER_DOLLARS || "0");
