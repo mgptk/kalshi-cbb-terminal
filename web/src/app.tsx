@@ -8,7 +8,10 @@ import { TradeSheet } from "./components/TradeSheet.tsx";
 import { BoxScoreSheet } from "./components/BoxScoreSheet.tsx";
 import { SettingsSheet } from "./components/SettingsSheet.tsx";
 
-type Filter = "all" | "in" | "pre" | "post";
+/** null = no chip selected = all games. */
+type Filter = "in" | "pre" | "active" | null;
+
+const eventOf = (ticker: string) => ticker.split("-").slice(0, 2).join("-");
 
 const BOARD_MS = 5000;
 const LIVE_MS = 8000;
@@ -42,7 +45,7 @@ export function App() {
   const [live, setLive] = useState<Record<string, LiveGame>>({});
   const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
   const [portfolioErr, setPortfolioErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(null);
   const [trade, setTrade] = useState<{ game: BoardGame; team: BoardTeam } | null>(null);
   const [boxGame, setBoxGame] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
@@ -86,25 +89,33 @@ export function App() {
   }, [tradingEnabled]);
   usePoll(loadPortfolio, PORTFOLIO_MS, [tradingEnabled]);
 
+  // Games with a position or a resting order.
+  const activeEvents = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of portfolio?.positions ?? []) s.add(eventOf(p.ticker));
+    for (const o of portfolio?.restingOrders ?? []) s.add(eventOf(o.ticker));
+    return s;
+  }, [portfolio]);
+
   const counts = useMemo(() => {
-    const c = { all: 0, in: 0, pre: 0, post: 0 };
+    const c = { in: 0, pre: 0, active: 0 };
     for (const g of board?.games ?? []) {
-      c.all++;
-      c[g.state]++;
+      if (g.state === "in") c.in++;
+      if (g.state === "pre") c.pre++;
+      if (activeEvents.has(g.eventTicker)) c.active++;
     }
     return c;
-  }, [board]);
+  }, [board, activeEvents]);
 
   // Tip time, then favorite price; live games keep their spot for the session.
   const orderRef = useRef(new FrozenOrder());
   const ordered = useMemo(() => orderRef.current.sort(board?.games ?? []), [board]);
-  const games = ordered.filter((g) => filter === "all" || g.state === filter);
+  const games = ordered.filter((g) =>
+    filter === null ? true : filter === "active" ? activeEvents.has(g.eventTicker) : g.state === filter,
+  );
   const ordersByEvent = useMemo(() => {
     const m: Record<string, PortfolioData["restingOrders"]> = {};
-    for (const o of portfolio?.restingOrders ?? []) {
-      const ev = o.ticker.split("-").slice(0, 2).join("-");
-      (m[ev] ??= []).push(o);
-    }
+    for (const o of portfolio?.restingOrders ?? []) (m[eventOf(o.ticker)] ??= []).push(o);
     return m;
   }, [portfolio]);
 
@@ -153,13 +164,17 @@ export function App() {
         <div class="chips">
           {(
             [
-              ["all", "All"],
               ["in", "Live"],
               ["pre", "Upcoming"],
-              ["post", "Final"],
-            ] as [Filter, string][]
+              ["active", "Active"],
+            ] as ["in" | "pre" | "active", string][]
           ).map(([k, label]) => (
-            <button class={`chip ${filter === k ? "on" : ""}`} onClick={() => setFilter(k)}>
+            // Tapping the selected chip clears the filter (back to all games).
+            <button
+              class={`chip ${filter === k ? "on" : ""}`}
+              aria-pressed={filter === k}
+              onClick={() => setFilter(filter === k ? null : k)}
+            >
               {label}
               <span class="count num">{counts[k]}</span>
             </button>
@@ -170,7 +185,15 @@ export function App() {
       {boardErr && <div class="notice red" style="margin-top:12px">{boardErr}</div>}
       {!board && !boardErr && <div class="empty">Loading today’s games…</div>}
       {board && games.length === 0 && (
-        <div class="empty">{board.games.length ? "No games in this filter." : "No college basketball markets today."}</div>
+        <div class="empty">
+          {!board.games.length
+            ? "No college basketball markets today."
+            : filter === "active"
+              ? tradingEnabled
+                ? "No open positions or orders in today’s games."
+                : "Trading is off, so there are no positions to show."
+              : "No games in this filter."}
+        </div>
       )}
 
       <div class="list">

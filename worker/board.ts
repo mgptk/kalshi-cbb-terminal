@@ -6,7 +6,7 @@ import { resolveTeam, type TeamIndex } from "./teams.ts";
 import { type Env, etDateKey, num, toCents } from "./util.ts";
 import type { Board, BoardGame, BoardTeam } from "../shared/types.ts";
 import { tradingStatus } from "./access.ts";
-import { sortGames } from "../shared/order.ts";
+import { finalsLast, sortGames } from "../shared/order.ts";
 
 export interface MatchedEvent {
   eventTicker: string;
@@ -155,7 +155,7 @@ export async function buildBoard(env: Env): Promise<Board> {
   });
 
   // Tip time, then favorite price (closing price once tipped). The app keeps live games fixed in place.
-  const sorted = sortGames(boardGames);
+  const sorted = finalsLast(sortGames(boardGames));
 
   const ts = tradingStatus(env);
   return {

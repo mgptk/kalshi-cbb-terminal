@@ -293,6 +293,11 @@ test("game order: tip time, then favorite price; live games stay put", () => {
   // Both tip; A's favorite collapses to 30/70... still keyed on 80 -> still first.
   assert.equal(ids(fo.sort([game("A", seven, 5, 95, "in"), game("B", seven, 99, 1, "in")])), "A,B");
   assert.equal(ids(fo.sort([game("A", seven, 50, 50, "post"), game("B", seven, 99, 1, "post")])), "A,B");
+  // Finished games drop to the bottom, keeping their relative order.
+  assert.equal(
+    ids(new FrozenOrder().sort([game("F", seven, 99, 1, "post"), game("L", eight, 60, 40, "in"), game("U", eight, 80, 20)])),
+    "U,L,F",
+  );
 });
 
 let failed = 0;

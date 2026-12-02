@@ -232,6 +232,12 @@ export interface Portfolio {
   positionsValue: number; // dollars
   total: number; // dollars
   restingOrders: RestingOrder[];
+  positions: Position[];
+}
+
+export interface Position {
+  ticker: string;
+  contracts: number; // signed: positive = YES, negative = NO
 }
 
 export interface RestingOrder {
@@ -247,9 +253,11 @@ export interface RestingOrder {
 export function getPortfolio(env: Env): Promise<Portfolio> {
   // Balance has its own 1 req/s limit; 2.5s memo keeps us well under it.
   return cached(`kalshi:portfolio:${env.KALSHI_ENV}`, 2500, async () => {
-    const [bal, orders] = await Promise.all([
+    const [bal, orders, positions] = await Promise.all([
       kalshiAuthed<{ balance: number; portfolio_value: number; balance_dollars?: string }>(env, "GET", "/portfolio/balance"),
       kalshiAuthed<{ orders: any[] }>(env, "GET", "/portfolio/orders?status=resting&limit=200"),
+      // Non-zero holdings in unsettled markets.
+      kalshiAuthed<{ market_positions?: any[] }>(env, "GET", "/portfolio/positions?count_filter=position&limit=1000"),
     ]);
     const cash = bal.balance_dollars != null ? Number(bal.balance_dollars) : bal.balance / 100;
     const positionsValue = (bal.portfolio_value ?? 0) / 100;
@@ -258,6 +266,10 @@ export function getPortfolio(env: Env): Promise<Portfolio> {
       cash,
       positionsValue,
       total: Math.round((cash + positionsValue) * 100) / 100,
+      positions: (positions.market_positions ?? [])
+        .filter((p) => String(p.ticker).startsWith(SERIES))
+        .map((p) => ({ ticker: String(p.ticker), contracts: Number(p.position_fp ?? p.position ?? 0) }))
+        .filter((p) => p.contracts !== 0),
       restingOrders: (orders.orders ?? [])
         .filter((o) => String(o.ticker).startsWith(SERIES))
         .map((o) => {

@@ -99,4 +99,6 @@ export interface PortfolioData {
     filled: number;
     createdTime: string;
   }[];
+  /** Non-zero holdings in today's-series markets; contracts are signed (+YES / -NO). */
+  positions: { ticker: string; contracts: number }[];
 }

@@ -38,6 +38,11 @@ export function sortGames(games: BoardGame[], priceOf: (g: BoardGame) => number 
   );
 }
 
+/** Keep the given order but move finished games to the bottom. */
+export function finalsLast(games: BoardGame[]): BoardGame[] {
+  return [...games.filter((g) => g.state !== "post"), ...games.filter((g) => g.state === "post")];
+}
+
 /**
  * Remembers each game's ordering price across polls. Before tip it tracks the
  * live favorite price; once the game starts, the last pre-tip value is frozen
@@ -64,6 +69,6 @@ export class FrozenOrder {
   sort(games: BoardGame[]): BoardGame[] {
     // Evaluate every game once per poll so pre-tip prices are recorded before freezing.
     const keys = new Map(games.map((g) => [g.eventTicker, this.priceOf(g)]));
-    return sortGames(games, (g) => keys.get(g.eventTicker)!);
+    return finalsLast(sortGames(games, (g) => keys.get(g.eventTicker)!));
   }
 }
