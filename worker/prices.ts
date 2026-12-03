@@ -84,13 +84,17 @@ export async function updatePx(env: Env, dateKey: string, targets: PxTarget[]): 
   return doc;
 }
 
-/** Price history for one game: hourly before tip, 1-minute after tip. */
+/** Minutes of pre-tip trading the chart shows once a game has started. */
+export const PRE_TIP_WINDOW_SEC = 15 * 60;
+
+/** Price history for one game: hourly until 15 minutes before tip, then 1-minute. */
 export function chart(env: Env, eventTicker: string, target: PxTarget, dateKey: string): Promise<ChartData> {
   return cached(`chart:${eventTicker}`, 60_000, async () => {
     const now = Math.floor(Date.now() / 1000);
     const tip = target.tipTs && target.tipTs < now ? target.tipTs : null;
-    const hourly = await candlesticks(target.tickers, target.openTime, tip ?? now, 60);
-    const minute = tip ? await candlesticks(target.tickers, tip, Math.min(now, tip + 4 * 3600), 1) : {};
+    const fine = tip ? Math.max(target.openTime, tip - PRE_TIP_WINDOW_SEC) : null;
+    const hourly = await candlesticks(target.tickers, target.openTime, fine ?? now, 60);
+    const minute = fine ? await candlesticks(target.tickers, fine, Math.min(now, tip! + 4 * 3600), 1) : {};
     const series: ChartData["series"] = {};
     for (const k of target.tickers) {
       const pts: [number, number][] = [];

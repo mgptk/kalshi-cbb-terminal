@@ -87,6 +87,7 @@ export function GameCard(props: {
                 tickers={[away.market.ticker, home.market.ticker]}
                 labels={[away.abbr || away.name, home.abbr || home.name]}
                 refreshKey={chartKey}
+                started={game.state !== "pre"}
               />
             </div>
           )}

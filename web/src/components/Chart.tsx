@@ -4,7 +4,17 @@ import { api } from "../api.ts";
 
 const COLORS = ["#5aa9ff", "#2bd19b"];
 
-export function PriceChart(props: { eventTicker: string; tickers: [string, string]; labels: [string, string]; refreshKey: number }) {
+/** Once a game has started, the chart begins this long before tip-off. */
+const PRE_TIP_SEC = 15 * 60;
+
+export function PriceChart(props: {
+  eventTicker: string;
+  tickers: [string, string];
+  labels: [string, string];
+  refreshKey: number;
+  /** Game has started: show only from 15 minutes before tip-off. */
+  started: boolean;
+}) {
   const [data, setData] = useState<ChartData | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -24,13 +34,16 @@ export function PriceChart(props: { eventTicker: string; tickers: [string, strin
 
   const W = 300;
   const H = 110;
-  const all = props.tickers.flatMap((t) => data.series[t] ?? []);
+  const tipTs = data.tip ? Date.parse(data.tip) / 1000 : null;
+  const from = props.started && tipTs ? tipTs - PRE_TIP_SEC : null;
+  const series = Object.fromEntries(props.tickers.map((t) => [t, trimFrom(data.series[t] ?? [], from)]));
+  const all = props.tickers.flatMap((t) => series[t]);
   if (all.length < 2) return <div class="muted" style="font-size:12px">Not enough trading yet for a chart.</div>;
-  const t0 = Math.min(...all.map((p) => p[0]));
-  const t1 = Math.max(...all.map((p) => p[0]));
+  const t0 = from ?? Math.min(...all.map((p) => p[0]));
+  // Just after tip there may be no in-game trades yet; still show the window up to tip.
+  const t1 = Math.max(...all.map((p) => p[0]), from && tipTs ? tipTs + 60 : 0);
   const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * W;
   const y = (c: number) => H - (c / 100) * H;
-  const tipTs = data.tip ? Date.parse(data.tip) / 1000 : null;
 
   return (
     <div>
@@ -51,7 +64,7 @@ export function PriceChart(props: { eventTicker: string; tickers: [string, strin
           />
         )}
         {props.tickers.map((t, i) => {
-          const pts = data.series[t] ?? [];
+          const pts = series[t];
           if (!pts.length) return null;
           // Step line: price holds until the next trade.
           let d = `M${x(pts[0][0])},${y(pts[0][1])}`;
@@ -68,8 +81,20 @@ export function PriceChart(props: { eventTicker: string; tickers: [string, strin
           </span>
         ))}
         {tipTs && tipTs < t1 && <span>┆ tip-off</span>}
-        <span style="margin-left:auto">since open · 0–100¢</span>
+        <span style="margin-left:auto">{from ? "from 15 min before tip" : "since open"} · 0–100¢</span>
       </div>
     </div>
   );
+}
+
+/**
+ * Points from `from` on. The price in effect at `from` (the last trade before it)
+ * becomes the first point, so the line starts at the left edge.
+ */
+function trimFrom(pts: [number, number][], from: number | null): [number, number][] {
+  if (from === null) return pts;
+  const i = pts.findIndex((p) => p[0] > from);
+  const after = i === -1 ? [] : pts.slice(i);
+  const before = i === -1 ? pts[pts.length - 1] : pts[i - 1];
+  return before ? [[from, before[1]], ...after] : after;
 }
