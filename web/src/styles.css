@@ -22,6 +22,8 @@
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  /* No double-tap-to-zoom (pinch zoom still works). */
+  touch-action: manipulation;
 }
 
 html,
@@ -31,7 +33,8 @@ body {
   color: var(--text);
   font: 14px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden makes body a scroll box and breaks the sticky header. */
+  overflow-x: clip;
 }
 
 button {
@@ -875,7 +878,7 @@ textarea.paste {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px;
-  font-size: 12px;
+  font-size: 16px;
   resize: vertical;
   outline: none;
 }
