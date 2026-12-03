@@ -710,6 +710,33 @@ textarea {
   font-weight: 600;
   color: var(--muted);
 }
+button.optimize {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--card-2);
+  border: 1px solid var(--green);
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+button.optimize .hint {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+button.optimize:disabled {
+  border-color: var(--line);
+  color: var(--faint);
+}
+button.optimize:active:not(:disabled) {
+  background: var(--line);
+}
 .seg {
   display: grid;
   grid-template-columns: 1fr 1fr;

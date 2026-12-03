@@ -4,7 +4,7 @@ import { api } from "../api.ts";
 import { cents, usd } from "../format.ts";
 import { CloseIcon, Sheet } from "./Sheet.tsx";
 
-import { contractsFor, estimateFee, maxOrderDollars } from "../../../shared/orderMath.ts";
+import { contractsFor, estimateFee, feeOptimizedDollars, maxOrderDollars } from "../../../shared/orderMath.ts";
 
 // Each tap adds to the amount.
 const QUICK = [10, 25, 100, 500];
@@ -41,6 +41,8 @@ export function TradeSheet(props: {
   const fee = priceOk ? estimateFee(contracts, p) : 0;
   const payout = contracts;
   const valid = priceOk && d > 0 && contracts >= 0.01 && !overCap;
+  const opt = priceOk && contracts >= 0.01 ? feeOptimizedDollars(d, p, props.maxDollars, props.cash) : null;
+  const canOptimize = !!opt && opt.added >= 0.01;
 
   // A confirm tap must follow within 4 seconds.
   useEffect(() => {
@@ -162,6 +164,18 @@ export function TradeSheet(props: {
                 <button onClick={() => setAmount(fmtAmount((Number(amount) || 0) + q))}>+${q}</button>
               ))}
             </div>
+            <button class="optimize" disabled={!canOptimize} onClick={() => opt && setAmount(fmtAmount(opt.dollars))}>
+              <span>Optimize Fees</span>
+              <span class="hint num">
+                {canOptimize
+                  ? `+${opt!.added.toFixed(2)} contracts, same fee${opt!.limited ? " (to limit)" : ""}`
+                  : opt?.limited
+                    ? "At your cash / order limit"
+                    : opt
+                      ? "Already optimized"
+                      : ""}
+              </span>
+            </button>
           </div>
 
           <div class="field">

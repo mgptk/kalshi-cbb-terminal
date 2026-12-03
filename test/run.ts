@@ -11,7 +11,7 @@ import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
 import { FrozenOrder, sortGames } from "../shared/order.ts";
-import { maxOrderDollars } from "../shared/orderMath.ts";
+import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -314,6 +314,35 @@ test("MAX amount: lesser of cash (minus fee room) and order cap", () => {
     assert.ok(up + estimateFee(contractsFor(up, price), price) > cash, `not maximal ${cash}@${price} -> ${d}`);
   }
   assert.equal(maxOrderDollars(0, 1000, 50), 0);
+});
+
+test("fee optimizer: adds contracts up to the next fee step", () => {
+  // The example: 10 contracts at 99¢ pay 1¢; so does anything up to 14.43.
+  const r = feeOptimizedDollars(9.9, 99, 1000, null)!;
+  assert.equal(r.contracts, 14.43);
+  assert.equal(r.added, 4.43);
+  assert.equal(estimateFee(r.contracts, 99), 0.01);
+  assert.equal(estimateFee(14.44, 99), 0.02);
+
+  const fee = (d: number, p: number) => Math.round(estimateFee(contractsFor(d, p), p) * 100);
+  for (let p = 1; p <= 99; p += 7)
+    for (const d of [0.37, 1, 4.2, 10, 25, 63.5, 100, 240.15, 999]) {
+      const r = feeOptimizedDollars(d, p, 0, null);
+      if (!r) continue;
+      assert.ok(r.dollars >= d, `shrank ${d}@${p}`);
+      assert.equal(fee(r.dollars, p), fee(d, p), `fee changed ${d}@${p} -> ${r.dollars}`);
+      // One more cent of amount either buys nothing more or costs more fee.
+      const up = Math.round((r.dollars + 0.01) * 100) / 100;
+      assert.ok(contractsFor(up, p) === r.contracts || fee(up, p) > fee(d, p), `not maximal ${d}@${p} -> ${r.dollars}`);
+    }
+
+  // Capped by the order cap and by cash (amount + fee).
+  const capped = feeOptimizedDollars(999.5, 99, 1000, null)!;
+  assert.ok(capped.dollars <= 1000);
+  const tight = feeOptimizedDollars(9.9, 99, 1000, 11)!;
+  assert.ok(tight.limited && tight.dollars + estimateFee(tight.contracts, 99) <= 11);
+  // Never lowers an amount that's already over the limit.
+  assert.equal(feeOptimizedDollars(50, 50, 1000, 20)!.dollars, 50);
 });
 
 let failed = 0;
