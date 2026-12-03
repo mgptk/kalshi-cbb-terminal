@@ -77,15 +77,49 @@ textarea {
 }
 
 .topbar {
-  position: sticky;
+  padding: calc(10px + var(--safe-top)) 0 0;
+}
+
+/* Covers the iPhone status bar so pinned content doesn't scroll under the clock. */
+.status-shade {
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
+  height: var(--safe-top);
+  background: var(--bg);
+  z-index: 30;
+}
+
+/* Only the portfolio numbers stay pinned while scrolling. */
+.portfolio-bar {
+  position: sticky;
+  top: var(--safe-top);
   z-index: 20;
+  margin: 0 -12px;
+  padding: 8px 12px 0;
+  background: var(--bg);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.15s;
+}
+.portfolio-bar.stuck {
+  padding-bottom: 8px;
+  margin-bottom: -8px;
   background: rgba(11, 13, 16, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  margin: 0 -12px;
-  padding: calc(10px + var(--safe-top)) 12px 8px;
+  border-bottom-color: var(--line);
+}
+.portfolio-bar .portfolio {
+  margin-top: 0;
+}
+
+.filters {
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
+  margin: 0 -12px;
+  padding-left: 12px;
+  padding-right: 12px;
 }
 
 .topbar-row {

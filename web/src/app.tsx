@@ -148,10 +148,25 @@ export function App() {
     return m;
   }, [portfolio]);
 
+  // Shade the pinned portfolio bar once it's stuck to the top.
+  const pbarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = pbarRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const pinAt = parseFloat(getComputedStyle(el).top) || 0;
+      el.classList.toggle("stuck", el.getBoundingClientRect().top <= pinAt + 0.5 && window.scrollY > 0);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [tradingEnabled]);
+
   const boxBoardGame = boxGame ? board?.games.find((g) => g.eventTicker === boxGame) : null;
 
   return (
     <div class="app">
+      <div class="status-shade" />
       <header class="topbar">
         <div class="topbar-row">
           <div class="brand">
@@ -170,8 +185,10 @@ export function App() {
             </svg>
           </button>
         </div>
+      </header>
 
-        {tradingEnabled && (
+      {tradingEnabled && (
+        <div class="portfolio-bar" ref={pbarRef}>
           <div class="portfolio num">
             <div class="pstat">
               <div class="label">Portfolio</div>
@@ -186,7 +203,10 @@ export function App() {
               <div class="value green">{usd(portfolio?.cash)}</div>
             </div>
           </div>
-        )}
+        </div>
+      )}
+
+      <div class="filters">
         {portfolioErr && <div class="notice red">{portfolioErr}</div>}
         {board && !tradingEnabled && <div class="notice">Trading off: {board.tradingDisabledReason}. Viewing only.</div>}
 
@@ -210,7 +230,7 @@ export function App() {
             </button>
           ))}
         </div>
-      </header>
+      </div>
 
       {boardErr && <div class="notice red" style="margin-top:12px">{boardErr}</div>}
       {!board && !boardErr && <div class="empty">Loading today’s games…</div>}
